@@ -1,268 +1,468 @@
 """
-Seed script for BridgeWatch AI backend development database.
+Seed script for a local BridgeWatch AI demo database.
 
 Usage:
     python -m app.seed.seed_data
 
-Requires a running PostgreSQL database with the schema already created.
+The script is intentionally idempotent: running it multiple times keeps the
+same demo rows and tops up missing data without duplicating records.
 """
 
 import asyncio
 from datetime import datetime, timedelta
-from typing import Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import async_session_factory
+from app.models.event_record import EventRecord
+from app.models.fusion_result import FusionResult
+from app.models.inference_task import InferenceTask
+from app.models.model_version import ModelVersion
+from app.models.monitoring_data import MonitoringData
 from app.models.object_info import ObjectInfo
 from app.models.video_info import VideoInfo
-from app.models.event_record import EventRecord
-from app.models.model_version import ModelVersion
-from app.models.inference_task import InferenceTask
-from app.models.monitoring_data import MonitoringData
-from app.models.fusion_result import FusionResult
-from app.utils.id_generator import generate_object_id, generate_video_id, generate_event_id, generate_model_id, generate_task_id, generate_fusion_id
+from app.services.auth_service import AuthService
+from app.utils.id_generator import (
+    generate_event_id,
+    generate_fusion_id,
+    generate_model_id,
+    generate_object_id,
+    generate_task_id,
+    generate_video_id,
+)
 
 
-async def seed_objects(db: AsyncSession):
-    objects = [
-        ObjectInfo(object_id=generate_object_id(), object_name="长江大桥", object_type="bridge", location_desc="长江流域主干道"),
-        ObjectInfo(object_id=generate_object_id(), object_name="黄河大桥", object_type="bridge", location_desc="黄河流域主干道"),
-        ObjectInfo(object_id=generate_object_id(), object_name="跨海大桥", object_type="bridge", location_desc="东部沿海跨海通道"),
-        ObjectInfo(object_id=generate_object_id(), object_name="南山隧道", object_type="tunnel", location_desc="南部山区高速公路"),
-        ObjectInfo(object_id=generate_object_id(), object_name="穿山隧道", object_type="tunnel", location_desc="西部山区高速公路"),
-    ]
-    for obj in objects:
-        existing = await db.execute(select(ObjectInfo).where(ObjectInfo.object_name == obj.object_name))
-        if not existing.scalar_one_or_none():
-            db.add(obj)
+DEMO_OBJECTS = [
+    ("南京长江大桥 #B-001", "bridge", "长江航道主桥区"),
+    ("杭州湾跨海大桥 #B-023", "bridge", "跨海通道重点监测区"),
+    ("青岛胶州湾大桥 #B-015", "bridge", "城市快速路桥梁群"),
+    ("厦门演武大桥 #B-008", "bridge", "滨海普通桥梁"),
+    ("海沧隧道 #T-009", "tunnel", "海沧进岛方向隧道"),
+    ("南山隧道 #T-011", "tunnel", "山区高速隧道"),
+]
+
+DEMO_MODELS = [
+    ("BridgeWatch Vision", "vision", "1.4.2", "active", "普通桥梁四类事件识别"),
+    ("Ship Collision Fusion", "fusion", "0.8.6", "active", "船撞融合预警原型"),
+    ("Tunnel Guard", "tunnel", "0.6.1", "active", "隧道环境与交通联动判断"),
+]
+
+
+async def get_or_create_object(db: AsyncSession, name: str, object_type: str, location: str) -> ObjectInfo:
+    result = await db.execute(select(ObjectInfo).where(ObjectInfo.object_name == name))
+    obj = result.scalar_one_or_none()
+    if obj:
+        return obj
+
+    obj = ObjectInfo(
+        object_id=generate_object_id(),
+        object_name=name,
+        object_type=object_type,
+        location_desc=location,
+        status="active",
+    )
+    db.add(obj)
+    await db.flush()
+    return obj
+
+
+async def seed_objects(db: AsyncSession) -> dict[str, ObjectInfo]:
+    objects: dict[str, ObjectInfo] = {}
+    for name, object_type, location in DEMO_OBJECTS:
+        objects[name] = await get_or_create_object(db, name, object_type, location)
     await db.commit()
-    # Re-fetch to get generated IDs
-    result = await db.execute(select(ObjectInfo))
-    return {o.object_name: o for o in result.scalars().all()}
+    return objects
 
 
-async def seed_videos(db: AsyncSession, obj_map: dict[str, ObjectInfo]):
-    base_time = datetime.utcnow() - timedelta(days=7)
-    videos_data = [
-        (obj_map["长江大桥"], "长江大桥-日常巡检-01", base_time, 1800, "day"),
-        (obj_map["长江大桥"], "长江大桥-日常巡检-02", base_time + timedelta(days=1), 3600, "day"),
-        (obj_map["长江大桥"], "长江大桥-夜间巡检-01", base_time + timedelta(days=2), 1800, "night"),
-        (obj_map["黄河大桥"], "黄河大桥-日常巡检-01", base_time + timedelta(days=1), 1200, "day"),
-        (obj_map["黄河大桥"], "黄河大桥-雨雾巡检-01", base_time + timedelta(days=3), 900, "rain_fog"),
-        (obj_map["跨海大桥"], "跨海大桥-日常巡检-01", base_time + timedelta(days=2), 2400, "day"),
-        (obj_map["南山隧道"], "南山隧道-日常巡检-01", base_time + timedelta(days=1), 600, "day"),
-        (obj_map["穿山隧道"], "穿山隧道-日常巡检-01", base_time + timedelta(days=2), 900, "night"),
+async def get_or_create_video(
+    db: AsyncSession,
+    obj: ObjectInfo,
+    name: str,
+    capture_time: datetime,
+    duration: int,
+    scene: str,
+) -> VideoInfo:
+    result = await db.execute(select(VideoInfo).where(VideoInfo.video_name == name))
+    video = result.scalar_one_or_none()
+    if video:
+        return video
+
+    video = VideoInfo(
+        video_id=generate_video_id(),
+        object_id=obj.object_id,
+        video_name=name,
+        file_url=f"/files/videos/{name}.mp4",
+        capture_time=capture_time,
+        duration_seconds=duration,
+        resolution="1920x1080",
+        scene_type=scene,
+        preprocess_status="done",
+    )
+    db.add(video)
+    await db.flush()
+    return video
+
+
+async def seed_videos(db: AsyncSession, objects: dict[str, ObjectInfo]) -> dict[str, VideoInfo]:
+    now = datetime.now()
+    video_specs = [
+        ("南京长江大桥 #B-001", "南京长江大桥-主桥区巡检-01", now - timedelta(hours=5), 420, "day"),
+        ("杭州湾跨海大桥 #B-023", "杭州湾跨海大桥-雨雾巡检-01", now - timedelta(hours=4), 360, "rain_fog"),
+        ("青岛胶州湾大桥 #B-015", "青岛胶州湾大桥-交通巡检-01", now - timedelta(hours=3), 480, "day"),
+        ("厦门演武大桥 #B-008", "厦门演武大桥-夜间巡检-01", now - timedelta(hours=2), 300, "night"),
+        ("海沧隧道 #T-009", "海沧隧道-环境联动-01", now - timedelta(hours=1), 240, "night"),
+        ("南山隧道 #T-011", "南山隧道-交通巡检-01", now - timedelta(minutes=45), 260, "day"),
     ]
-    videos = []
-    for obj, name, capture_time, duration, scene in videos_data:
-        existing = await db.execute(select(VideoInfo).where(VideoInfo.video_name == name))
-        if existing.scalar_one_or_none():
-            continue
-        vid = VideoInfo(
-            video_id=generate_video_id(),
-            object_id=obj.object_id,
-            video_name=name,
-            file_url=f"/files/videos/{name}.mp4",
-            capture_time=capture_time,
-            duration_seconds=duration,
-            resolution="1920x1080",
-            scene_type=scene,
-            preprocess_status="done",
+
+    videos: dict[str, VideoInfo] = {}
+    for object_name, video_name, capture_time, duration, scene in video_specs:
+        videos[video_name] = await get_or_create_video(
+            db,
+            objects[object_name],
+            video_name,
+            capture_time,
+            duration,
+            scene,
         )
-        db.add(vid)
-        videos.append(vid)
     await db.commit()
-    result = await db.execute(select(VideoInfo))
-    return {v.video_name: v for v in result.scalars().all()}
+    return videos
 
 
-async def seed_events(db: AsyncSession, obj_map: dict[str, ObjectInfo], vid_map: dict[str, VideoInfo]):
-    bridge_nj = obj_map["长江大桥"]
-    bridge_hh = obj_map["黄河大桥"]
-    vid_1 = vid_map.get("长江大桥-日常巡检-01")
-    vid_2 = vid_map.get("长江大桥-日常巡检-02")
-    vid_3 = vid_map.get("黄河大桥-日常巡检-01")
-    vid_4 = vid_map.get("黄河大桥-雨雾巡检-01")
+async def get_or_create_event(
+    db: AsyncSession,
+    obj: ObjectInfo,
+    video: VideoInfo,
+    event_type: str,
+    risk: str,
+    scene: str,
+    event_time: datetime,
+    start: int,
+    end: int,
+    desc: str,
+    review_status: str = "pending",
+) -> EventRecord:
+    result = await db.execute(
+        select(EventRecord).where(
+            EventRecord.video_id == video.video_id,
+            EventRecord.event_type == event_type,
+            EventRecord.start_second == start,
+        )
+    )
+    event = result.scalar_one_or_none()
+    if event:
+        return event
 
-    if not all([vid_1, vid_2, vid_3, vid_4]):
-        print("Warning: Some videos not found, skipping event seeding")
-        return
+    event = EventRecord(
+        event_id=generate_event_id(),
+        object_id=obj.object_id,
+        video_id=video.video_id,
+        event_type=event_type,
+        risk_level=risk,
+        scene_type=scene,
+        event_time=event_time,
+        start_second=start,
+        end_second=end,
+        thumbnail_url=None,
+        clip_url=None,
+        result_desc=desc,
+        review_status=review_status,
+    )
+    db.add(event)
+    await db.flush()
+    return event
 
-    base_time = datetime.utcnow() - timedelta(days=6)
-    events_data = [
-        (bridge_nj, vid_1, "collapse", "high", "day", base_time, 120, 180, None, "检测到桥梁中部结构异常位移"),
-        (bridge_nj, vid_1, "deformation", "medium", "day", base_time + timedelta(hours=2), 300, 420, None, "桥面出现不均匀沉降迹象"),
-        (bridge_nj, vid_2, "congestion", "medium", "day", base_time + timedelta(days=1), 30, 600, None, "车辆拥堵长度超过阈值"),
-        (bridge_nj, vid_2, "fire", "high", "day", base_time + timedelta(days=1, hours=1), 450, 510, None, "桥面中部检测到明火"),
-        (bridge_nj, vid_3, "congestion", "low", "day", base_time + timedelta(days=2), 60, 300, None, "车流量较大"),
-        (bridge_hh, vid_3, "deformation", "low", "day", base_time + timedelta(days=2, hours=3), 200, 280, None, "轻微结构变形"),
-        (bridge_hh, vid_4, "collapse", "high", "rain_fog", base_time + timedelta(days=3), 50, 150, None, "雨雾天气下检测到疑似结构异常"),
-        (bridge_hh, vid_4, "fire", "medium", "rain_fog", base_time + timedelta(days=3, hours=2), 180, 240, None, "桥面边缘检测到烟雾"),
+
+async def seed_events(
+    db: AsyncSession,
+    objects: dict[str, ObjectInfo],
+    videos: dict[str, VideoInfo],
+) -> list[EventRecord]:
+    now = datetime.now()
+    event_specs = [
+        (
+            "南京长江大桥 #B-001",
+            "南京长江大桥-主桥区巡检-01",
+            "collapse",
+            "high",
+            "day",
+            now - timedelta(minutes=12),
+            126,
+            148,
+            "桥面几何线形突变，结构应变同步上升 18%，建议立即人工复核。",
+        ),
+        (
+            "杭州湾跨海大桥 #B-023",
+            "杭州湾跨海大桥-雨雾巡检-01",
+            "deformation",
+            "medium",
+            "rain_fog",
+            now - timedelta(minutes=18),
+            64,
+            92,
+            "雨雾场景下桥面边缘曲率异常，连续 5 帧超过形变阈值。",
+        ),
+        (
+            "青岛胶州湾大桥 #B-015",
+            "青岛胶州湾大桥-交通巡检-01",
+            "congestion",
+            "low",
+            "day",
+            now - timedelta(minutes=24),
+            180,
+            242,
+            "车流密度升高，平均速度降至 18km/h，暂未达到高风险阈值。",
+            "reviewed",
+        ),
+        (
+            "厦门演武大桥 #B-008",
+            "厦门演武大桥-夜间巡检-01",
+            "fire",
+            "high",
+            "night",
+            now - timedelta(minutes=31),
+            52,
+            76,
+            "夜间可见光检测到火点区域，热源温升明显，应进入应急复核队列。",
+        ),
+        (
+            "南京长江大桥 #B-001",
+            "南京长江大桥-主桥区巡检-01",
+            "ship_collision",
+            "medium",
+            "day",
+            now - timedelta(minutes=38),
+            218,
+            252,
+            "船舶靠近桥墩一级保护圈，视频轨迹与 AIS 偏航同时抬升。",
+        ),
+        (
+            "海沧隧道 #T-009",
+            "海沧隧道-环境联动-01",
+            "smoke",
+            "medium",
+            "night",
+            now - timedelta(minutes=44),
+            94,
+            118,
+            "隧道中段烟雾特征增强，CO 指数上升且照度下降。",
+        ),
+        (
+            "南山隧道 #T-011",
+            "南山隧道-交通巡检-01",
+            "stopped_vehicle",
+            "low",
+            "day",
+            now - timedelta(minutes=51),
+            144,
+            176,
+            "右侧车道出现短时异常停留，联动交通流量未形成拥堵。",
+            "reviewed",
+        ),
     ]
-    for obj, vid, etype, risk, scene, etime, start, end, thumb, desc in events_data:
-        existing = await db.execute(
-            select(EventRecord).where(
-                EventRecord.video_id == vid.video_id,
-                EventRecord.event_type == etype,
-                EventRecord.start_second == start,
+
+    events: list[EventRecord] = []
+    for object_name, video_name, event_type, risk, scene, event_time, start, end, desc, *status in event_specs:
+        events.append(
+            await get_or_create_event(
+                db,
+                objects[object_name],
+                videos[video_name],
+                event_type,
+                risk,
+                scene,
+                event_time,
+                start,
+                end,
+                desc,
+                status[0] if status else "pending",
             )
         )
-        if existing.scalar_one_or_none():
-            continue
-        event = EventRecord(
-            event_id=generate_event_id(),
-            object_id=obj.object_id,
-            video_id=vid.video_id,
-            event_type=etype,
-            risk_level=risk,
-            scene_type=scene,
-            event_time=etime,
-            start_second=start,
-            end_second=end,
-            result_desc=desc,
-            review_status="pending",
-        )
-        db.add(event)
     await db.commit()
+    return events
 
 
-async def seed_models(db: AsyncSession):
-    models_data = [
-        ("BridgeWatch Vision", "vision", "1.4.2", "active"),
-        ("Ship Collision Fusion", "fusion", "0.8.6", "active"),
-        ("Tunnel Guard", "tunnel", "0.6.1", "inactive"),
-    ]
-    for name, mtype, version, status in models_data:
-        existing = await db.execute(
+async def seed_models(db: AsyncSession) -> dict[str, ModelVersion]:
+    models: dict[str, ModelVersion] = {}
+    for name, model_type, version, status, remark in DEMO_MODELS:
+        result = await db.execute(
             select(ModelVersion).where(
                 ModelVersion.model_name == name,
                 ModelVersion.model_version == version,
             )
         )
-        if existing.scalar_one_or_none():
+        model = result.scalar_one_or_none()
+        if not model:
+            model = ModelVersion(
+                model_id=generate_model_id(),
+                model_name=name,
+                model_type=model_type,
+                model_version=version,
+                status=status,
+                publish_time=datetime.now() - timedelta(days=14),
+                remark=remark,
+            )
+            db.add(model)
+            await db.flush()
+        models[name] = model
+    await db.commit()
+    return models
+
+
+async def seed_tasks(
+    db: AsyncSession,
+    videos: dict[str, VideoInfo],
+    models: dict[str, ModelVersion],
+) -> None:
+    task_specs = [
+        ("UAV 批量推理", "success", "南京长江大桥-主桥区巡检-01", "BridgeWatch Vision", 90, None),
+        ("夜雨样本重评", "running", "杭州湾跨海大桥-雨雾巡检-01", "BridgeWatch Vision", 50, None),
+        ("船撞融合复算", "queued", "南京长江大桥-主桥区巡检-01", "Ship Collision Fusion", None, None),
+        ("隧道联动回放", "failed", "海沧隧道-环境联动-01", "Tunnel Guard", None, "视频片段缺少第 118 秒后的环境数据"),
+    ]
+    now = datetime.now()
+
+    for task_name, status, video_name, model_name, minutes_ago, error in task_specs:
+        result = await db.execute(select(InferenceTask).where(InferenceTask.task_name == task_name))
+        if result.scalar_one_or_none():
             continue
-        model = ModelVersion(
-            model_id=generate_model_id(),
-            model_name=name,
-            model_type=mtype,
-            model_version=version,
-            status=status,
-            publish_time=datetime.utcnow() - timedelta(days=30),
+
+        start_time = now - timedelta(minutes=minutes_ago) if minutes_ago else None
+        end_time = start_time + timedelta(minutes=12) if status == "success" and start_time else None
+        task = InferenceTask(
+            task_id=generate_task_id(),
+            video_id=videos[video_name].video_id,
+            model_id=models[model_name].model_id,
+            task_name=task_name,
+            task_status=status,
+            start_time=start_time,
+            end_time=end_time,
+            result_summary="已识别 2 条事件并写入事件中心" if status == "success" else None,
+            error_message=error,
         )
-        db.add(model)
+        db.add(task)
     await db.commit()
 
 
-async def seed_tasks(db: AsyncSession, vid_map: dict[str, VideoInfo]):
-    model_result = await db.execute(select(ModelVersion))
-    models = model_result.scalars().all()
-    if not models or not vid_map:
-        return
+async def seed_monitoring_data(db: AsyncSession, objects: dict[str, ObjectInfo]) -> None:
+    demo_series = {
+        "南京长江大桥 #B-001": {
+            "impact": [12, 16, 22, 36, 48, 42],
+            "strain": [34, 38, 42, 55, 64, 59],
+            "clearance": [88, 74, 63, 54, 47, 51],
+        },
+        "海沧隧道 #T-009": {
+            "co": [42, 45, 51, 58, 49, 46],
+            "lux": [156, 151, 143, 131, 138, 145],
+            "traffic": [1256, 1198, 1082, 986, 1034, 1112],
+        },
+    }
+    now = datetime.now().replace(second=0, microsecond=0)
 
-    vid = list(vid_map.values())[0]
-    model = models[0]
+    for object_name, series in demo_series.items():
+        obj = objects[object_name]
+        for data_type, values in series.items():
+            existing = await db.execute(
+                select(MonitoringData)
+                .where(MonitoringData.object_id == obj.object_id, MonitoringData.data_type == data_type)
+                .limit(1)
+            )
+            if existing.scalar_one_or_none():
+                continue
 
-    existing = await db.execute(
-        select(InferenceTask).where(InferenceTask.video_id == vid.video_id)
-    )
-    if existing.scalar_one_or_none():
-        return
+            for index, value in enumerate(values):
+                db.add(
+                    MonitoringData(
+                        object_id=obj.object_id,
+                        data_type=data_type,
+                        data_time=now - timedelta(minutes=(len(values) - index) * 2),
+                        data_value=value,
+                    )
+                )
+    await db.commit()
 
-    tasks = [
-        InferenceTask(
-            task_id=generate_task_id(),
-            video_id=vid.video_id,
-            model_id=model.model_id,
-            task_name=f"推理任务-{model.model_name}",
-            task_status="success",
-            start_time=datetime.utcnow() - timedelta(days=5),
-            end_time=datetime.utcnow() - timedelta(days=5) + timedelta(hours=2),
-            result_summary="检测到 2 个事件",
+
+async def seed_fusion(
+    db: AsyncSession,
+    objects: dict[str, ObjectInfo],
+    events: list[EventRecord],
+) -> None:
+    ship_event = next((event for event in events if event.event_type == "ship_collision"), None)
+    tunnel_event = next((event for event in events if event.event_type == "smoke"), None)
+    fusion_specs = [
+        (
+            objects["南京长江大桥 #B-001"],
+            ship_event.event_id if ship_event else None,
+            "ship_collision",
+            86,
+            "high",
+            "AIS 接近度 34 + 视频净距 26 + 应变峰值 21 + 振动异常 5",
         ),
-        InferenceTask(
-            task_id=generate_task_id(),
-            video_id=vid.video_id,
-            model_id=model.model_id,
-            task_name=f"批量推理-{model.model_name}",
-            task_status="running",
-            start_time=datetime.utcnow() - timedelta(hours=1),
+        (
+            objects["南京长江大桥 #B-001"],
+            ship_event.event_id if ship_event else None,
+            "ship_collision",
+            72,
+            "medium",
+            "船舶驶离保护圈后风险回落，仍建议保留人工复核记录",
+        ),
+        (
+            objects["海沧隧道 #T-009"],
+            tunnel_event.event_id if tunnel_event else None,
+            "tunnel",
+            68,
+            "medium",
+            "烟雾识别 + CO 抬升 + 照度下降触发联动判断",
         ),
     ]
-    for t in tasks:
-        db.add(t)
-    await db.commit()
 
-
-async def seed_monitoring_data(db: AsyncSession, obj_map: dict[str, ObjectInfo]):
-    bridge = obj_map["跨海大桥"]
-    base_time = datetime.utcnow() - timedelta(hours=24)
-
-    existing = await db.execute(
-        select(MonitoringData).where(
-            MonitoringData.object_id == bridge.object_id,
-            MonitoringData.data_type == "vibration",
-        ).limit(1)
-    )
-    if existing.scalar_one_or_none():
-        return
-
-    data_types = ["displacement", "vibration", "water_level", "strain"]
-    for dt_type in data_types:
-        for i in range(24):
-            md = MonitoringData(
-                object_id=bridge.object_id,
-                data_type=dt_type,
-                data_time=base_time + timedelta(hours=i),
-                data_value=10 + (i * 0.5) + (i % 3) * 2,
+    for obj, related_event_id, fusion_type, score, risk, rule_desc in fusion_specs:
+        existing = await db.execute(
+            select(FusionResult)
+            .where(
+                FusionResult.object_id == obj.object_id,
+                FusionResult.fusion_type == fusion_type,
+                FusionResult.rule_desc == rule_desc,
             )
-            db.add(md)
-    await db.commit()
-
-
-async def seed_fusion(db: AsyncSession, obj_map: dict[str, ObjectInfo]):
-    bridge = obj_map["跨海大桥"]
-    existing = await db.execute(
-        select(FusionResult).where(
-            FusionResult.object_id == bridge.object_id,
-        ).limit(1)
-    )
-    if existing.scalar_one_or_none():
-        return
-
-    for i in range(3):
-        fusion = FusionResult(
-            fusion_id=generate_fusion_id(),
-            object_id=bridge.object_id,
-            fusion_type="ship_collision",
-            score=85.0 - i * 10,
-            risk_level="high" if i == 0 else "medium",
-            rule_desc=f"船撞融合评分: AIS接近度 + 视频距离 + 应变峰值 + 振动能量",
-            fusion_time=datetime.utcnow() - timedelta(hours=i * 8),
+            .limit(1)
         )
-        db.add(fusion)
+        if existing.scalar_one_or_none():
+            continue
+
+        db.add(
+            FusionResult(
+                fusion_id=generate_fusion_id(),
+                object_id=obj.object_id,
+                related_event_id=related_event_id,
+                fusion_type=fusion_type,
+                score=score,
+                risk_level=risk,
+                rule_desc=rule_desc,
+                fusion_time=datetime.now(),
+            )
+        )
     await db.commit()
 
 
-async def main():
-    print("Seeding database...")
+async def main() -> None:
+    print("Seeding local demo database...")
     async with async_session_factory() as session:
-        obj_map = await seed_objects(session)
-        print(f"  Objects: {len(obj_map)}")
-        vid_map = await seed_videos(session, obj_map)
-        print(f"  Videos: {len(vid_map)}")
-        await seed_events(session, obj_map, vid_map)
-        print(f"  Events: seeded")
-        await seed_models(session)
-        print(f"  Models: seeded")
-        await seed_tasks(session, vid_map)
-        print(f"  Tasks: seeded")
-        await seed_monitoring_data(session, obj_map)
-        print(f"  Monitoring data: seeded")
-        await seed_fusion(session, obj_map)
-        print(f"  Fusion results: seeded")
-    print("Seed complete!")
+        await AuthService.seed_users(session)
+        objects = await seed_objects(session)
+        print(f"  Objects ready: {len(objects)}")
+        videos = await seed_videos(session, objects)
+        print(f"  Videos ready: {len(videos)}")
+        events = await seed_events(session, objects, videos)
+        print(f"  Events ready: {len(events)}")
+        models = await seed_models(session)
+        print(f"  Models ready: {len(models)}")
+        await seed_tasks(session, videos, models)
+        print("  Tasks ready")
+        await seed_monitoring_data(session, objects)
+        print("  Monitoring data ready")
+        await seed_fusion(session, objects, events)
+        print("  Fusion results ready")
+    print("Seed complete.")
 
 
 if __name__ == "__main__":

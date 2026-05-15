@@ -12,6 +12,7 @@ import type { EventRecord } from "../types";
 import { Panel } from "../components/Panel";
 import { PlaybackFrame } from "../components/PlaybackFrame";
 import { StatusPill } from "../components/StatusPill";
+import { useVideoEvents, useVideoPlayUrl } from "../hooks/use-videos";
 
 interface PlaybackPageProps {
   event: EventRecord;
@@ -20,6 +21,20 @@ interface PlaybackPageProps {
 }
 
 export function PlaybackPage({ event, onSelectEvent, relatedEvents }: PlaybackPageProps) {
+  const { data: playInfo } = useVideoPlayUrl(event.videoId ?? null);
+  const { data: videoMarks } = useVideoEvents(event.videoId ?? null);
+  const markers = videoMarks?.length
+    ? videoMarks.map((mark) => ({
+        id: mark.event_id,
+        label: mark.event_type,
+        left: Math.min(92, Math.max(8, (mark.start_second / Math.max(playInfo?.duration_seconds ?? 300, 1)) * 100)),
+      }))
+    : relatedEvents.slice(0, 4).map((related, index) => ({
+        id: related.id,
+        label: related.title,
+        left: 12 + index * 22,
+      }));
+
   return (
     <div className="space-y-4">
       <div className="grid gap-4 xl:grid-cols-[1.2fr_0.8fr]">
@@ -32,7 +47,7 @@ export function PlaybackPage({ event, onSelectEvent, relatedEvents }: PlaybackPa
             </div>
             <div className="relative mt-6 h-3 rounded-full bg-slate-800">
               <div className="absolute inset-y-0 left-[18%] right-[22%] rounded-full bg-[#d3914d]/65" />
-              {relatedEvents.slice(0, 4).map((related, index) => (
+              {markers.slice(0, 6).map((related) => (
                 <button
                   key={related.id}
                   type="button"
@@ -40,8 +55,8 @@ export function PlaybackPage({ event, onSelectEvent, relatedEvents }: PlaybackPa
                   className={`absolute top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 ${
                     related.id === event.id ? "border-white bg-white" : "border-[#d3914d] bg-slate-900"
                   }`}
-                  style={{ left: `${12 + index * 22}%` }}
-                  aria-label={related.title}
+                  style={{ left: `${related.left}%` }}
+                  aria-label={related.label}
                 />
               ))}
             </div>
@@ -62,7 +77,8 @@ export function PlaybackPage({ event, onSelectEvent, relatedEvents }: PlaybackPa
                 ["监测对象", event.objectName],
                 ["镜头编号", event.camera],
                 ["事件时间", event.time],
-                ["片段窗口", event.clipRange]
+                ["片段窗口", event.clipRange],
+                ["视频来源", playInfo?.play_url ?? "本地模拟画面"]
               ].map(([label, value]) => (
                 <div key={label} className="rounded-[1rem] border border-slate-700 bg-slate-950/35 p-4">
                   <div className="panel-eyebrow">{label}</div>

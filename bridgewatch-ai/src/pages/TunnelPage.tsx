@@ -8,12 +8,31 @@
   XAxis,
   YAxis
 } from "recharts";
-import { events, tunnelSeries } from "../data/mockData";
+import { tunnelSeries } from "../data/mockData";
+import type { EventRecord } from "../types";
 import { Panel } from "../components/Panel";
 import { StatusPill } from "../components/StatusPill";
+import { useMonitoringData } from "../hooks/use-monitoring";
+import { useObjectList } from "../hooks/use-topics";
+import { mapMonitoringSeries } from "../lib/type-mappers";
 
-export function TunnelPage() {
+interface TunnelPageProps {
+  events: EventRecord[];
+}
+
+export function TunnelPage({ events }: TunnelPageProps) {
+  const { data: tunnels } = useObjectList({ object_type: "tunnel", status: "active" });
+  const activeTunnel = tunnels?.find((item) => item.object_name.includes("海沧")) ?? tunnels?.[0];
+  const { data: monitoringPoints } = useMonitoringData(activeTunnel?.object_id ?? "", "co,lux,traffic", { limit: 30 });
   const tunnelEvents = events.filter((event) => event.objectType === "隧道");
+  const signalSeries = monitoringPoints?.length
+    ? mapMonitoringSeries(monitoringPoints, ["co", "lux", "traffic"]).map((row) => ({
+        label: String(row.label),
+        coIndex: Number(row.co ?? 0),
+        lux: Number(row.lux ?? 0),
+        traffic: Number(row.traffic ?? 0),
+      }))
+    : tunnelSeries;
 
   return (
     <div className="space-y-4">
@@ -21,7 +40,7 @@ export function TunnelPage() {
         <Panel title="环境与交通走势" eyebrow="Tunnel Signals">
           <div className="h-[310px]">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={tunnelSeries}>
+              <AreaChart data={signalSeries}>
                 <defs>
                   <linearGradient id="coGradient" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="#D3914D" stopOpacity={0.4} />

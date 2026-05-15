@@ -23,7 +23,7 @@ import type { DashboardMetric, PageId } from "../types";
 import { MetricCard } from "../components/MetricCard";
 import { Panel } from "../components/Panel";
 import { StatusPill } from "../components/StatusPill";
-import { useDashboardSummary } from "../hooks/use-dashboard";
+import { useDashboardDistribution, useDashboardSummary, useDashboardTrend } from "../hooks/use-dashboard";
 
 interface OverviewPageProps {
   onFocusEvent: (eventId: string, targetPage?: PageId) => void;
@@ -31,6 +31,23 @@ interface OverviewPageProps {
 
 export function OverviewPage({ onFocusEvent }: OverviewPageProps) {
   const { data: summary, isLoading } = useDashboardSummary();
+  const { data: trend } = useDashboardTrend(7);
+  const { data: distribution } = useDashboardDistribution();
+  const trendData = trend?.length
+    ? trend.map((item) => ({
+        label: item.date.slice(5),
+        incidents: item.count,
+        strainIndex: 55 + item.high_risk * 8,
+        anomalies: item.high_risk,
+      }))
+    : trendSeries;
+  const distributionData = distribution?.length
+    ? distribution.map((item) => ({
+        zone: item.event_type_name,
+        load: item.count,
+        vibration: item.count * 12,
+      }))
+    : loadSeries;
 
   const metrics: DashboardMetric[] = isLoading
     ? [
@@ -108,13 +125,13 @@ export function OverviewPage({ onFocusEvent }: OverviewPageProps) {
 
       <Panel title="结构健康监测 / 南京长江大桥 #B-001" action={<span className="timestamp">14:32:18</span>}>
         <div className="shm-grid">
-          <MiniSignal title="振动监测" value="0.256" unit="m/s²" delta="+12.5%" />
-          <MiniSignal title="应变监测" value="156.8" unit="με" delta="+8.3%" danger />
+          <MiniSignal title="振动监测" value="0.256" unit="m/s²" delta="+12.5%" sparkData={trendData} />
+          <MiniSignal title="应变监测" value="156.8" unit="με" delta="+8.3%" danger sparkData={trendData} />
           <div className="mini-card">
             <div className="mini-title">荷载分布</div>
             <div className="mini-sub">按桥位实时更新</div>
             <ResponsiveContainer width="100%" height={132}>
-              <BarChart data={loadSeries}>
+              <BarChart data={distributionData}>
                 <XAxis dataKey="zone" tickLine={false} axisLine={false} tick={{ fill: "#94a3b8", fontSize: 11 }} />
                 <YAxis hide />
                 <Tooltip />
@@ -122,9 +139,9 @@ export function OverviewPage({ onFocusEvent }: OverviewPageProps) {
               </BarChart>
             </ResponsiveContainer>
           </div>
-          <MiniSignal title="位移监测" value="2.34" unit="mm" delta="+3.2%" />
-          <MiniSignal title="温度监测" value="23.6" unit="℃" delta="0.0%" />
-          <MiniSignal title="异常指数" value="0.82" unit="score" delta="+5.4%" danger />
+          <MiniSignal title="位移监测" value="2.34" unit="mm" delta="+3.2%" sparkData={trendData} />
+          <MiniSignal title="温度监测" value="23.6" unit="℃" delta="0.0%" sparkData={trendData} />
+          <MiniSignal title="异常指数" value="0.82" unit="score" delta="+5.4%" danger sparkData={trendData} />
         </div>
       </Panel>
 
@@ -195,12 +212,14 @@ function MiniSignal({
   value,
   unit,
   delta,
+  sparkData,
   danger = false
 }: {
   title: string;
   value: string;
   unit: string;
   delta: string;
+  sparkData: typeof trendSeries;
   danger?: boolean;
 }) {
   return (
@@ -212,7 +231,7 @@ function MiniSignal({
         <span className={danger ? "text-danger" : "text-ok"}>{delta}</span>
       </div>
       <ResponsiveContainer width="100%" height={72}>
-        <AreaChart data={trendSeries}>
+        <AreaChart data={sparkData}>
           <defs>
             <linearGradient id={`line-${title}`} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#7cb3ff" stopOpacity={0.26} />

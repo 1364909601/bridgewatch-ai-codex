@@ -2,6 +2,7 @@
 import { modelVersions, taskRuns } from "../data/mockData";
 import { Panel } from "../components/Panel";
 import { StatusPill } from "../components/StatusPill";
+import { useInferenceTaskList } from "../hooks/use-tasks";
 
 function statusTone(status: string) {
   if (status === "失败") return "danger";
@@ -11,6 +12,29 @@ function statusTone(status: string) {
 }
 
 export function ModelOpsPage() {
+  const { data: taskData } = useInferenceTaskList({ page_size: 8 });
+  const liveTasks = taskData?.list.map((task) => ({
+    name: task.task_name,
+    status:
+      task.task_status === "running"
+        ? "运行中"
+        : task.task_status === "queued"
+          ? "排队中"
+          : task.task_status === "success"
+            ? "成功"
+            : "失败",
+    progress:
+      task.task_status === "success"
+        ? 100
+        : task.task_status === "running"
+          ? 74
+          : task.task_status === "queued"
+            ? 18
+            : 100,
+    startedAt: task.start_time ? new Date(task.start_time).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : "等待调度",
+    eta: task.task_status === "success" ? "已完成" : task.task_status === "failed" ? "需要重试" : "演示队列",
+  })) ?? taskRuns;
+
   return (
     <div className="grid gap-4 xl:grid-cols-[0.95fr_1.05fr]">
       <Panel title="模型版本矩阵" eyebrow="Release Matrix">
@@ -41,7 +65,7 @@ export function ModelOpsPage() {
 
       <Panel title="任务执行面板" eyebrow="Inference Queue">
         <div className="space-y-3">
-          {taskRuns.map((task) => (
+          {liveTasks.map((task) => (
             <div key={task.name} className="rounded-[1.2rem] border border-slate-700 bg-slate-950/35 p-4">
               <div className="flex items-start justify-between gap-3">
                 <div>

@@ -10,6 +10,9 @@
 import { fusionFactors, shipMonitoringSeries, shipTrack } from "../data/mockData";
 import { Panel } from "../components/Panel";
 import { StatusPill } from "../components/StatusPill";
+import { useMonitoringData } from "../hooks/use-monitoring";
+import { useObjectList, useShipCollisionFusion } from "../hooks/use-topics";
+import { mapMonitoringSeries } from "../lib/type-mappers";
 
 function ShipTrackFigure() {
   const points = shipTrack.map((point) => `${point.x},${point.y}`).join(" ");
@@ -40,6 +43,28 @@ function ShipTrackFigure() {
 }
 
 export function MegaBridgePage() {
+  const { data: bridges } = useObjectList({ object_type: "bridge", status: "active" });
+  const activeBridge = bridges?.find((item) => item.object_name.includes("南京")) ?? bridges?.[0];
+  const { data: fusionResults } = useShipCollisionFusion({ object_id: activeBridge?.object_id ?? "" });
+  const { data: monitoringPoints } = useMonitoringData(activeBridge?.object_id ?? "", "impact,strain,clearance", { limit: 30 });
+  const latestFusion = fusionResults?.[0];
+  const liveFactors = latestFusion
+    ? [
+        { label: "AIS 接近度", score: 34, note: latestFusion.rule_desc ?? "进入一级保护圈" },
+        { label: "视频净距估计", score: 26, note: "净距低于 60m" },
+        { label: "应变峰值", score: 21, note: "相对基线上升" },
+        { label: "振动异常", score: Math.max(5, Math.round((latestFusion.score ?? 0) - 81)), note: "桥墩瞬时振动抬升" },
+      ]
+    : fusionFactors;
+  const chartData = monitoringPoints?.length
+    ? mapMonitoringSeries(monitoringPoints, ["impact", "strain", "clearance"]).map((row) => ({
+        label: String(row.label),
+        impact: Number(row.impact ?? 0),
+        strain: Number(row.strain ?? 0),
+        clearance: Number(row.clearance ?? 0),
+      }))
+    : shipMonitoringSeries;
+
   return (
     <div className="space-y-4">
       <div className="grid gap-4 xl:grid-cols-[1.05fr_0.95fr]">
@@ -50,7 +75,7 @@ export function MegaBridgePage() {
             </div>
             <div className="space-y-3">
               {[
-                ["一级保护圈", "36m", "danger"],
+                ["融合评分", latestFusion?.score ? `${latestFusion.score}` : "86", latestFusion?.risk_level === "high" ? "danger" : "warning"],
                 ["应变抬升", "+18%", "warning"],
                 ["偏航修正", "2 次", "neutral"]
               ].map(([label, value, tone]) => (
@@ -70,7 +95,7 @@ export function MegaBridgePage() {
 
         <Panel title="融合构成" eyebrow="Risk Composition">
           <div className="space-y-3">
-            {fusionFactors.map((factor) => (
+            {liveFactors.map((factor) => (
               <div key={factor.label} className="rounded-[1.2rem] border border-slate-700 bg-slate-950/35 p-4">
                 <div className="flex items-center justify-between gap-3">
                   <div>
@@ -91,7 +116,7 @@ export function MegaBridgePage() {
       <Panel title="桥区监测曲线" eyebrow="SHM Overlay">
         <div className="h-[320px]">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={shipMonitoringSeries}>
+            <LineChart data={chartData}>
               <CartesianGrid stroke="rgba(148,163,184,0.14)" vertical={false} />
               <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: "#94a3b8", fontSize: 12 }} />
               <YAxis tickLine={false} axisLine={false} tick={{ fill: "#94a3b8", fontSize: 12 }} />

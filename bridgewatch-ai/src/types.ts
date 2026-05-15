@@ -42,6 +42,7 @@ export interface EventOverlay {
 
 export interface EventRecord {
   id: string;
+  videoId?: string;
   objectName: string;
   objectType: ObjectType;
   title: string;

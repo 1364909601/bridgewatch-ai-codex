@@ -11,22 +11,39 @@
   XAxis,
   YAxis
 } from "recharts";
-import { events, readinessRadar, sceneAssessment } from "../data/mockData";
-import type { PageId } from "../types";
+import { readinessRadar, sceneAssessment } from "../data/mockData";
+import type { EventRecord, PageId } from "../types";
 import { MetricCard } from "../components/MetricCard";
 import { Panel } from "../components/Panel";
+import { useBridgeSummary } from "../hooks/use-topics";
 
 interface OrdinaryBridgePageProps {
+  events: EventRecord[];
   onFocusEvent: (eventId: string, targetPage?: PageId) => void;
 }
 
-export function OrdinaryBridgePage({ onFocusEvent }: OrdinaryBridgePageProps) {
+const eventTypeNames: Record<string, string> = {
+  collapse: "坍塌识别",
+  deformation: "桥面变形",
+  congestion: "车辆积压",
+  fire: "桥面火灾",
+  坍塌风险: "坍塌识别",
+  桥面变形: "桥面变形",
+  车辆积压: "车辆积压",
+  桥面火灾: "桥面火灾",
+};
+
+export function OrdinaryBridgePage({ events, onFocusEvent }: OrdinaryBridgePageProps) {
+  const { data: bridgeSummary } = useBridgeSummary();
   const bridgeEvents = events.filter((event) => event.objectType === "普通桥梁");
+  const apiCounts = new Map(
+    bridgeSummary?.event_type_stats.map((item) => [eventTypeNames[item.event_type] ?? item.event_type_name, item.count]) ?? []
+  );
   const cards = [
-    { id: "collapse", label: "坍塌识别", value: "02", hint: "高危样例", tone: "danger" as const },
-    { id: "deform", label: "桥面变形", value: "06", hint: "夜雨弱项", tone: "warning" as const },
-    { id: "traffic", label: "车辆积压", value: "11", hint: "成熟度最高", tone: "ok" as const },
-    { id: "fire", label: "桥面火灾", value: "04", hint: "多信号联动", tone: "danger" as const }
+    { id: "collapse", label: "坍塌识别", value: String(apiCounts.get("坍塌识别") ?? 2).padStart(2, "0"), hint: "高危样例", tone: "danger" as const },
+    { id: "deform", label: "桥面变形", value: String(apiCounts.get("桥面变形") ?? 6).padStart(2, "0"), hint: "夜雨弱项", tone: "warning" as const },
+    { id: "traffic", label: "车辆积压", value: String(apiCounts.get("车辆积压") ?? 11).padStart(2, "0"), hint: "成熟度最高", tone: "ok" as const },
+    { id: "fire", label: "桥面火灾", value: String(apiCounts.get("桥面火灾") ?? 4).padStart(2, "0"), hint: "多信号联动", tone: "danger" as const }
   ];
 
   return (

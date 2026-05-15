@@ -58,6 +58,7 @@ export const loadSeries: LoadPoint[] = [
 export const events: EventRecord[] = [
   {
     id: "EV-001",
+    videoId: "VID-MOCK-001",
     objectName: "南京长江大桥 #B-001",
     objectType: "长大桥梁",
     title: "桥体坍塌风险",
@@ -75,6 +76,7 @@ export const events: EventRecord[] = [
   },
   {
     id: "EV-023",
+    videoId: "VID-MOCK-023",
     objectName: "杭州湾跨海大桥 #B-023",
     objectType: "长大桥梁",
     title: "桥面变形异常",
@@ -92,6 +94,7 @@ export const events: EventRecord[] = [
   },
   {
     id: "EV-015",
+    videoId: "VID-MOCK-015",
     objectName: "青岛胶州湾大桥 #B-015",
     objectType: "普通桥梁",
     title: "车辆拥堵",
@@ -109,6 +112,7 @@ export const events: EventRecord[] = [
   },
   {
     id: "EV-008",
+    videoId: "VID-MOCK-008",
     objectName: "厦门演武大桥 #B-008",
     objectType: "普通桥梁",
     title: "桥面火情",
@@ -126,6 +130,7 @@ export const events: EventRecord[] = [
   },
   {
     id: "EV-002",
+    videoId: "VID-MOCK-002",
     objectName: "上海长江大桥 #B-002",
     objectType: "长大桥梁",
     title: "船舶碰撞风险",
@@ -146,6 +151,7 @@ export const events: EventRecord[] = [
   },
   {
     id: "EV-044",
+    videoId: "VID-MOCK-044",
     objectName: "海沧隧道 #T-009",
     objectType: "隧道",
     title: "隧道烟雾异常",

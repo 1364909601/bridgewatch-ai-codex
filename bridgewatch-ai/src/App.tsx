@@ -154,11 +154,11 @@ function AppInner() {
       case "playback":
         return <PlaybackPage event={selectedEvent} relatedEvents={events} onSelectEvent={setSelectedEventId} />;
       case "ordinary":
-        return <OrdinaryBridgePage onFocusEvent={focusEvent} />;
+        return <OrdinaryBridgePage events={events} onFocusEvent={focusEvent} />;
       case "ship":
         return <MegaBridgePage />;
       case "tunnel":
-        return <TunnelPage />;
+        return <TunnelPage events={events} />;
       case "ops":
         return <ModelOpsPage />;
       case "reports":
